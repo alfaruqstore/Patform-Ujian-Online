@@ -1,19 +1,112 @@
 import { DEFAULT_PACKAGES, DEFAULT_QUESTIONS } from './data/sampleQuestions';
+import { initializeApp, getApps, getApp } from 'firebase/app';
+import { 
+  getFirestore, 
+  collection as firestoreCollection, 
+  doc as firestoreDoc, 
+  query as firestoreQuery, 
+  where as firestoreWhere, 
+  getDocs as firestoreGetDocs, 
+  getDoc as firestoreGetDoc, 
+  setDoc as firestoreSetDoc, 
+  deleteDoc as firestoreDeleteDoc, 
+  onSnapshot as firestoreOnSnapshot,
+  getDocFromServer as firestoreGetDocFromServer
+} from 'firebase/firestore';
 
-// Mock DB Instance
-export const db = { name: 'katakita-local-db' };
+// Define Firebase Config Type
+export interface FirebaseConfig {
+  apiKey: string;
+  authDomain: string;
+  projectId: string;
+  storageBucket: string;
+  messagingSenderId: string;
+  appId: string;
+}
 
-// Mock Auth Instance
+// ---------------------------------------------------------
+// 1. DYNAMIC FIREBASE RESOLUTION
+// ---------------------------------------------------------
+let firebaseApp: any = null;
+let firestoreDb: any = null;
+let isRealFirebase = false;
+
+// Try to load from environment variables first (standard Vercel flow)
+const envConfig: FirebaseConfig = {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || '',
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || '',
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || '',
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || '',
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || '',
+};
+
+// Try to load from localStorage (dynamic Admin input)
+let savedConfig: FirebaseConfig | null = null;
+const rawSaved = localStorage.getItem('katakita_firebase_config_keys');
+if (rawSaved) {
+  try {
+    savedConfig = JSON.parse(rawSaved);
+  } catch {
+    savedConfig = null;
+  }
+}
+
+const activeConfig = (envConfig.apiKey && envConfig.projectId) 
+  ? envConfig 
+  : (savedConfig && savedConfig.apiKey && savedConfig.projectId) 
+    ? savedConfig 
+    : null;
+
+if (activeConfig) {
+  try {
+    if (getApps().length === 0) {
+      firebaseApp = initializeApp(activeConfig);
+    } else {
+      firebaseApp = getApp();
+    }
+    firestoreDb = getFirestore(firebaseApp);
+    isRealFirebase = true;
+    console.log("🔥 Connected successfully to Cloud Firebase Firestore:", activeConfig.projectId);
+  } catch (err) {
+    console.error("❌ Failed to initialize Real Firebase with provided credentials. Falling back to Local Engine:", err);
+    isRealFirebase = false;
+  }
+} else {
+  console.log("✏️ No Firebase credentials found. Operating in Native Vercel Mock Local Database Mode.");
+}
+
+export function getActiveFirebaseConfig(): FirebaseConfig | null {
+  return activeConfig;
+}
+
+export function saveDynamicFirebaseConfig(config: FirebaseConfig) {
+  if (config.apiKey && config.projectId) {
+    localStorage.setItem('katakita_firebase_config_keys', JSON.stringify(config));
+    window.location.reload(); // Reload to trigger connection initialization
+  }
+}
+
+export function removeDynamicFirebaseConfig() {
+  localStorage.removeItem('katakita_firebase_config_keys');
+  window.location.reload();
+}
+
+export { isRealFirebase };
+
+// ---------------------------------------------------------
+// 2. MOCK / LOCALSTORAGE DATABASE ENGINE BACKEND
+// ---------------------------------------------------------
+export const db = firestoreDb || { name: 'katakita-local-db' };
+
 export const auth = {
   currentUser: null as any,
   onAuthStateChanged: (cb: (user: any) => void) => {
-    // Invoke immediately with null for mock client context
     setTimeout(() => cb(null), 0);
     return () => {};
   }
 };
 
-// Map collection path to localStorage key to maintain consistency with existing data
 function getStorageKey(path: string): string {
   switch (path) {
     case 'packages': return 'katakita_packages';
@@ -25,7 +118,7 @@ function getStorageKey(path: string): string {
   }
 }
 
-// Global Registry of collection onSnapshot listeners for cross-component real-time updates
+// Global registry of mock onSnapshot listeners in this tab
 const activeListeners: { [path: string]: Array<(snapshot: any) => void> } = {};
 
 function notifyPathChange(path: string) {
@@ -35,30 +128,53 @@ function notifyPathChange(path: string) {
         try {
           cb(snapshot);
         } catch (err) {
-          console.error(`Error in onSnapshot listener for path "${path}":`, err);
+          console.error(`Error in onSnapshot helper for "${path}":`, err);
         }
       });
     });
   }
 }
 
-// Firebase core app mock
-export function initializeApp() { return {}; }
-export function getApps() { return [{}]; }
-export function getApp() { return {}; }
-export function getAuth() { return auth; }
-export function getFirestore() { return db; }
+// Cross-tab synchronization trigger
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key && event.key.startsWith('katakita_')) {
+      // Find matching path
+      let matchPath: string | null = null;
+      if (event.key === 'katakita_packages') matchPath = 'packages';
+      else if (event.key === 'katakita_questions') matchPath = 'questions';
+      else if (event.key === 'katakita_subtest_locks') matchPath = 'locks';
+      else if (event.key === 'katakita_student_attempts') matchPath = 'attempts';
+      else if (event.key === 'katakita_users') matchPath = 'users';
 
-// Firestore core functions mock
+      if (matchPath && activeListeners[matchPath]) {
+        notifyPathChange(matchPath);
+      }
+    }
+  });
+}
+
+// ---------------------------------------------------------
+// 3. EXPORT UNIFIED DATABASE PRIMITIVES (FIRESTORE OR MOCK)
+// ---------------------------------------------------------
 export function collection(dbInstance: any, path: string) {
+  if (isRealFirebase) {
+    return firestoreCollection(firestoreDb, path);
+  }
   return { type: 'collection', path };
 }
 
 export function doc(dbInstance: any, path: string, docId?: string) {
+  if (isRealFirebase) {
+    return firestoreDoc(firestoreDb, path, docId || '');
+  }
   return { type: 'doc', path, id: docId };
 }
 
 export function query(collectionRef: any, ...constraints: any[]) {
+  if (isRealFirebase) {
+    return firestoreQuery(collectionRef, ...constraints);
+  }
   return {
     ...collectionRef,
     constraints: [...(collectionRef.constraints || []), ...constraints]
@@ -66,11 +182,17 @@ export function query(collectionRef: any, ...constraints: any[]) {
 }
 
 export function where(field: string, operator: string, val: any) {
+  if (isRealFirebase) {
+    return firestoreWhere(field, operator as any, val);
+  }
   return { type: 'where', field, operator, val };
 }
 
-// Get documents from localStorage with fallback seed data
-export async function getDocs(ref: any) {
+export async function getDocs(ref: any): Promise<any> {
+  if (isRealFirebase) {
+    return firestoreGetDocs(ref);
+  }
+
   const path = ref.path;
   const key = getStorageKey(path);
   const raw = localStorage.getItem(key);
@@ -83,7 +205,7 @@ export async function getDocs(ref: any) {
       items = [];
     }
   } else {
-    // Seed initial data to local database if not present
+    // Seed standard defaults if not present
     if (path === 'packages') {
       items = [...DEFAULT_PACKAGES];
       localStorage.setItem(key, JSON.stringify(items));
@@ -102,7 +224,7 @@ export async function getDocs(ref: any) {
     }
   }
 
-  // Filter items matching query constraints (for user lookups etc.)
+  // Filter items matching query mock constraints
   if (ref.constraints && ref.constraints.length > 0) {
     items = items.filter((item: any) => {
       return ref.constraints.every((c: any) => {
@@ -120,7 +242,6 @@ export async function getDocs(ref: any) {
   }
 
   const docs = items.map((item: any) => {
-    // Generate/fetch standard identifier
     const id = item.id || item.packageId || 'default-id';
     return {
       id,
@@ -135,8 +256,11 @@ export async function getDocs(ref: any) {
   };
 }
 
-// Get single doc helper
-export async function getDoc(docRef: any) {
+export async function getDoc(docRef: any): Promise<any> {
+  if (isRealFirebase) {
+    return firestoreGetDoc(docRef);
+  }
+
   const { path, id } = docRef;
   const key = getStorageKey(path);
   const raw = localStorage.getItem(key);
@@ -162,8 +286,37 @@ export async function getDoc(docRef: any) {
   };
 }
 
-// Writes document directly with automatic propagation
-export async function setDoc(docRef: any, data: any, options?: any) {
+// Trigger initial cloud sync of default questions/packages on first launch of Real Firebase
+async function checkAndSeedRealFirebase() {
+  if (!isRealFirebase) return;
+  try {
+    const pkgsCol = firestoreCollection(firestoreDb, 'packages');
+    const snap = await firestoreGetDocs(pkgsCol);
+    if (snap.empty) {
+      console.log('☁️ Real Database is empty. Seeding default content safely onto Firebase Cloud...');
+      for (const p of DEFAULT_PACKAGES) {
+        await firestoreSetDoc(firestoreDoc(firestoreDb, 'packages', p.id), p);
+      }
+      for (const q of DEFAULT_QUESTIONS) {
+        await firestoreSetDoc(firestoreDoc(firestoreDb, 'questions', q.id), q);
+      }
+      for (const p of DEFAULT_PACKAGES) {
+        await firestoreSetDoc(firestoreDoc(firestoreDb, 'locks', p.id), { packageId: p.id, isPremium: p.isPremium || false });
+      }
+      console.log('☁️ Seeding complete.');
+    }
+  } catch (err) {
+    console.warn('Silent seeding warning:', err);
+  }
+}
+
+setTimeout(checkAndSeedRealFirebase, 1000);
+
+export async function setDoc(docRef: any, data: any, options?: any): Promise<any> {
+  if (isRealFirebase) {
+    return firestoreSetDoc(docRef, data, options);
+  }
+
   const { path, id } = docRef;
   const key = getStorageKey(path);
   const raw = localStorage.getItem(key);
@@ -187,7 +340,6 @@ export async function setDoc(docRef: any, data: any, options?: any) {
   }
 
   const record = { ...data };
-  // Keep key identifiers clean
   if (!record.id && path !== 'locks') {
     record.id = id;
   }
@@ -209,8 +361,11 @@ export async function setDoc(docRef: any, data: any, options?: any) {
   return Promise.resolve();
 }
 
-// Deletes document directly with automatic propagation
-export async function deleteDoc(docRef: any) {
+export async function deleteDoc(docRef: any): Promise<any> {
+  if (isRealFirebase) {
+    return firestoreDeleteDoc(docRef);
+  }
+
   const { path, id } = docRef;
   const key = getStorageKey(path);
   const raw = localStorage.getItem(key);
@@ -229,8 +384,11 @@ export async function deleteDoc(docRef: any) {
   return Promise.resolve();
 }
 
-// Handles real-time listener subscription
 export function onSnapshot(ref: any, callback: any, errorCallback?: any) {
+  if (isRealFirebase) {
+    return firestoreOnSnapshot(ref, callback, errorCallback);
+  }
+
   const path = ref.path;
   if (!path) return () => {};
 
@@ -239,7 +397,7 @@ export function onSnapshot(ref: any, callback: any, errorCallback?: any) {
   }
   activeListeners[path].push(callback);
 
-  // Trigger initial snapshot rendering immediately
+  // Trigger initial render cycle immediately
   setTimeout(() => {
     if (ref.type === 'collection') {
       getDocs(ref).then(snap => callback(snap)).catch(err => {
@@ -252,20 +410,14 @@ export function onSnapshot(ref: any, callback: any, errorCallback?: any) {
     }
   }, 0);
 
-  // Return unsubscribe cleanup handler
   return () => {
     activeListeners[path] = (activeListeners[path] || []).filter(cb => cb !== callback);
   };
 }
 
-// Mock test connection endpoint
 export async function getDocFromServer(docRef: any) {
+  if (isRealFirebase) {
+    return firestoreGetDocFromServer(docRef);
+  }
   return getDoc(docRef);
 }
-
-export async function testConnection() {
-  console.log("Vercel-native local persistent DB initialized successfully.");
-  return Promise.resolve();
-}
-
-testConnection();

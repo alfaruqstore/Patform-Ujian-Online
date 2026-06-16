@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { db, doc, setDoc, deleteDoc, collection, getDocs } from '../firebase';
+import { db, doc, setDoc, deleteDoc, collection, getDocs, isRealFirebase, getActiveFirebaseConfig, saveDynamicFirebaseConfig, removeDynamicFirebaseConfig } from '../firebase';
 import * as XLSX from 'xlsx';
 import * as mammoth from 'mammoth';
 import { ExamPackage, Question, UserRegistry, StudentAttempt, cleanQuestionText } from '../types';
@@ -103,6 +103,15 @@ export default function AdminPortal({
     localStorage.setItem('katakita_student_portal_theme', themeAccent);
     localStorage.setItem('katakita_theme_accent', themeAccent);
   }, [themeAccent]);
+  
+  // States for dynamic Firebase cloud synchronization
+  const [fbApiKey, setFbApiKey] = useState<string>(() => getActiveFirebaseConfig()?.apiKey || '');
+  const [fbAuthDomain, setFbAuthDomain] = useState<string>(() => getActiveFirebaseConfig()?.authDomain || '');
+  const [fbProjectId, setFbProjectId] = useState<string>(() => getActiveFirebaseConfig()?.projectId || '');
+  const [fbStorageBucket, setFbStorageBucket] = useState<string>(() => getActiveFirebaseConfig()?.storageBucket || '');
+  const [fbMessagingSenderId, setFbMessagingSenderId] = useState<string>(() => getActiveFirebaseConfig()?.messagingSenderId || '');
+  const [fbAppId, setFbAppId] = useState<string>(() => getActiveFirebaseConfig()?.appId || '');
+  const [fbSaveSuccess, setFbSaveSuccess] = useState<string | null>(null);
 
   // State variables for dynamic editing & previews
   const [showManPreview, setShowManPreview] = useState<boolean>(false);
@@ -1152,6 +1161,7 @@ export default function AdminPortal({
               { id: 'database', label: 'Database Soal', icon: Database },
               { id: 'hasil_rekap', label: 'Hasil dan Rekap', icon: BarChart3 },
               { id: 'koneksi_sheet', label: 'Koneksi Spreadsheet', icon: Share2 },
+              { id: 'database_cloud', label: 'Koneksi Database Cloud', icon: RefreshCw },
               { id: 'preview_siswa', label: 'Siswa Tryout Preview', icon: Eye },
               { id: 'pengaturan', label: 'Pengaturan Portal', icon: Settings2 }
             ].map(item => {
@@ -3975,6 +3985,210 @@ export default function AdminPortal({
                     </div>
                   );
                 })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ================= TAB 8: KONEKSI DATABASE CLOUD ================= */}
+        {activeTab === 'database_cloud' && (
+          <div className="bg-white border border-slate-200 rounded-3xl p-6 md:p-8 space-y-6 shadow-sm">
+            <div className="border-b border-slate-100 pb-4 text-left">
+              <h3 className="font-display font-black text-slate-800 text-base">Sinkronisasi & Koneksi Database Cloud (Vercel & Public)</h3>
+              <p className="text-xs text-slate-400 font-medium mt-1">
+                Sambungkan platform Bimbel Anda ke database cloud Firebase Firestore agar data yang diinput oleh Admin langsung tampil di HP siswa secara global di internet.
+              </p>
+            </div>
+
+            {/* Current Connection Status Badge */}
+            <div className={`p-4.5 rounded-2xl flex items-center justify-between gap-4 border text-left ${
+              isRealFirebase 
+                ? 'bg-emerald-50 border-emerald-250 border-emerald-200 text-slate-700' 
+                : 'bg-amber-50 border-amber-250 border-amber-200 text-slate-700'
+            }`}>
+              <div className="space-y-1">
+                <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">STATUS SINKRONISASI AKTIF:</p>
+                <div className="flex items-center gap-2">
+                  <span className={`w-3 h-3 rounded-full ${isRealFirebase ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500 animate-pulse'}`}></span>
+                  <h4 className="font-extrabold text-xs">
+                    {isRealFirebase 
+                      ? `TERHUBUNG KE CLOUD FIRESTORE: "${getActiveFirebaseConfig()?.projectId}"` 
+                      : 'METODE LOKAL (CROSS-TAB SYNC AKTIF)'
+                    }
+                  </h4>
+                </div>
+                <p className="text-[10px] text-slate-500 font-medium leading-relaxed mt-1">
+                  {isRealFirebase 
+                    ? 'Selamat! Seluruh input data bank soal, log pengerjaan, dan akun siswa sekarang tersimpan langsung di Google Cloud secara real-time dan sinkron di semua HP secara online.'
+                    : 'Aplikasi berjalan dalam mode sinkronisasi tab lokal. Jika Anda membuka Tab Admin dan Tab Siswa di browser yang sama di Vercel, data akan terupdate otomatis seketika secara real-time (Inter-Tab Live Sync). Untuk online global antar HP/device berbeda, silakan tautkan kredensial Firebase di bawah!'
+                  }
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-8 text-xs">
+              
+              {/* Configuration Inputs */}
+              <div className="space-y-5 bg-slate-50 p-6 rounded-2xl border border-slate-200 text-left">
+                <span className="text-[10px] font-black uppercase text-slate-400 block tracking-wider">KREDENSIAL DATABASE CLOUD ANDA:</span>
+                
+                {fbSaveSuccess && (
+                  <div className="bg-emerald-100 border border-emerald-200 text-emerald-800 p-3 rounded-xl flex items-center gap-2 font-bold text-3xs animate-fadeIn">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>{fbSaveSuccess}</span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-4">
+                  <div>
+                    <label className="block text-[9px] uppercase font-black text-slate-500 mb-1">1. Firebase API Key</label>
+                    <input
+                      type="password"
+                      value={fbApiKey}
+                      onChange={e => setFbApiKey(e.target.value)}
+                      placeholder="AIzaSyA1..."
+                      className="w-full p-2.5 bg-white border border-slate-250 border-slate-200 rounded-xl font-mono text-3xs"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[9px] uppercase font-black text-slate-500 mb-1">2. Project ID</label>
+                    <input
+                      type="text"
+                      value={fbProjectId}
+                      onChange={e => setFbProjectId(e.target.value)}
+                      placeholder="bimbel-katakita-tryout"
+                      className="w-full p-2.5 bg-white border border-slate-250 border-slate-250 border-slate-200 rounded-xl font-mono text-3xs"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[9px] uppercase font-black text-slate-500 mb-1">3. Auth Domain (Optional)</label>
+                    <input
+                      type="text"
+                      value={fbAuthDomain}
+                      onChange={e => setFbAuthDomain(e.target.value)}
+                      placeholder="bimbel-katakita-tryout.firebaseapp.com"
+                      className="w-full p-2.5 bg-white border border-slate-250 border-slate-200 rounded-xl font-mono text-3xs"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-[9px] uppercase font-black text-slate-500 mb-1">4. Storage Bucket (Optional)</label>
+                      <input
+                        type="text"
+                        value={fbStorageBucket}
+                        onChange={e => setFbStorageBucket(e.target.value)}
+                        placeholder="bimbel-katakita-tryout.appspot.com"
+                        className="w-full p-2.5 bg-white border border-slate-250 border-slate-250 border-slate-200 rounded-xl font-mono text-3xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[9px] uppercase font-black text-slate-500 mb-1">5. Messaging Sender ID (Opt)</label>
+                      <input
+                        type="text"
+                        value={fbMessagingSenderId}
+                        onChange={e => setFbMessagingSenderId(e.target.value)}
+                        placeholder="834512940212"
+                        className="w-full p-2.5 bg-white border border-slate-250 border-slate-200 rounded-xl font-mono text-3xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[9px] uppercase font-black text-slate-500 mb-1">6. Firebase App ID</label>
+                    <input
+                      type="text"
+                      value={fbAppId}
+                      onChange={e => setFbAppId(e.target.value)}
+                      placeholder="1:834512940212:web:ab314f85e..."
+                      className="w-full p-2.5 bg-white border border-slate-250 border-slate-200 rounded-xl font-mono text-3xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-3 flex flex-col sm:flex-row gap-3">
+                  <button
+                    onClick={() => {
+                      if (!fbApiKey || !fbProjectId) {
+                        alert("Harap isi Firebase API Key dan Project ID minimal untuk menghubungkan cloud!");
+                        return;
+                      }
+                      saveDynamicFirebaseConfig({
+                        apiKey: fbApiKey,
+                        authDomain: fbAuthDomain,
+                        projectId: fbProjectId,
+                        storageBucket: fbStorageBucket,
+                        messagingSenderId: fbMessagingSenderId,
+                        appId: fbAppId,
+                      });
+                      setFbSaveSuccess("Berhasil! Kredensial disimpan. Website dimuat ulang untuk menghubungkan...");
+                    }}
+                    className={`flex-1 py-3 text-[10px] font-black uppercase text-white rounded-xl ${themeColor.bg} ${themeColor.hoverBg} cursor-pointer transition shadow text-center`}
+                  >
+                    🚀 Hubungkan & Online-kan Ke Cloud
+                  </button>
+
+                  {isRealFirebase && (
+                    <button
+                      onClick={() => {
+                        if (confirm("Apakah Anda yakin ingin melepas database cloud dan menggunakan penyimpanan lokal?")) {
+                          removeDynamicFirebaseConfig();
+                        }
+                      }}
+                      className="px-4 py-3 text-[10px] bg-red-650 text-white bg-red-600 hover:bg-red-700 font-bold uppercase rounded-xl transition cursor-pointer text-center"
+                    >
+                      Putus Koneksi
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Step-by-Step Help Guide */}
+              <div className="space-y-4 text-left">
+                <span className="text-[10px] font-black uppercase text-slate-400 block tracking-wider">CARA MENDAPATKAN KUNCI FIREBASE (GRATIS):</span>
+                
+                <div className="bg-slate-50 p-5 rounded-2xl border border-slate-200 space-y-3.5">
+                  <div className="flex items-start space-x-3 text-2xs leading-relaxed text-slate-600">
+                    <span className="w-5 h-5 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-black shrink-0 text-3xs">1</span>
+                    <p>
+                      Buka situs resmi Google Firebase Console di <a href="https://console.firebase.google.com/" target="_blank" rel="noopener noreferrer" className="text-blue-500 font-extrabold underline">console.firebase.google.com</a>.
+                    </p>
+                  </div>
+
+                  <div className="flex items-start space-x-3 text-2xs leading-relaxed text-slate-600">
+                    <span className="w-5 h-5 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-black shrink-0 text-3xs">2</span>
+                    <p>
+                      Klik <strong>"Add Project"</strong> (Buat Project Baru), beri nama proyek Anda (misalnya: <code>bimbel-katakita</code>), lalu ikuti insturksinya hingga selesai.
+                    </p>
+                  </div>
+
+                  <div className="flex items-start space-x-3 text-2xs leading-relaxed text-slate-600">
+                    <span className="w-5 h-5 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-black shrink-0 text-3xs">3</span>
+                    <p>
+                      Setelah proyek dibuat, klik menu <strong>Build / Firestore Database</strong> di bagian sidebar kiri Google Firebase, lalu klik <strong>"Create Database"</strong>. Atur aturan keamanan menjadi <em>test mode</em> (atau izinkan read/write publik untuk uji coba).
+                    </p>
+                  </div>
+
+                  <div className="flex items-start space-x-3 text-2xs leading-relaxed text-slate-600">
+                    <span className="w-5 h-5 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-black shrink-0 text-3xs">4</span>
+                    <p>
+                      Kembali ke dashboard utama proyek, klik ikon <strong>Web (&lt;/&gt;)</strong> untuk menambahkan aplikasi web baru. Beri nama aplikasi tersebut, lalu salin (copy) seluruh objek konfigurasi yang muncul (API Key, Project ID, dll.) ke kolom formulir di sebelah kiri Anda.
+                    </p>
+                  </div>
+
+                  <div className="flex items-start space-x-3 text-2xs leading-relaxed text-slate-600">
+                    <span className="w-5 h-5 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-black shrink-0 text-3xs">5</span>
+                    <p>
+                      Selesai! Sekali Anda klik <strong>Hubungkan</strong>, website di Vercel Anda langsung tersambung dan siswa Anda di mana pun dapat melihat soal terbaru yang Anda buat seketika di HP masing-masing!
+                    </p>
+                  </div>
+                </div>
+
+                <div className="bg-slate-100 p-4.5 rounded-2xl border border-slate-200 text-3xs text-slate-500 leading-relaxed">
+                  <strong>PRO TIPS VERCEL:</strong> Anda juga bisa mengatur Kunci ini melalui Environment Variables di dashboard Vercel Anda dengan nama <code>VITE_FIREBASE_API_KEY</code>, <code>VITE_FIREBASE_PROJECT_ID</code>, dsb. untuk keamanan ekstra tinggi tingkat produksi bimbingan belajar Anda!
+                </div>
               </div>
             </div>
           </div>
